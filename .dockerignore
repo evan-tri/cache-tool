@@ -1,0 +1,8 @@
+target/
+.git/
+.claude/
+.reference/
+blobs/
+cache-storage/
+monitoring/
+deploy/

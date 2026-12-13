@@ -98,6 +98,45 @@ Fetch duration is measured on the server and is not the latency a client sees.
 A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
 The dashboard JSON has not yet been loaded into a running Grafana.
 
+### Docker
+
+The server can run in a container. The image is built from the repository
+root and runs as a non-root user (uid 10001), storing data in the `/data`
+volume. No API key is baked in; pass it at run time.
+
+```bash
+docker build -t cache-server .
+
+docker run -d --name cache-server \
+  -p 127.0.0.1:50051:50051 \
+  -v cache-data:/data \
+  -e CACHE_SERVER_API_KEY=change-me \
+  cache-server
+```
+
+The container listens on `0.0.0.0:50051` inside, so `-p` decides who can reach
+it. The example publishes to loopback only; use a wider `-p` only together with
+TLS and an API key. Extra flags go after the image name and replace the default
+`--addr`, so repeat it:
+
+```bash
+# TLS from a mounted cert/key, metrics on a second port (loopback on the host)
+docker run -d --name cache-server \
+  -p 127.0.0.1:50051:50051 -p 127.0.0.1:9100:9100 \
+  -v cache-data:/data \
+  -v "$PWD/certs:/certs:ro" \
+  -e CACHE_SERVER_API_KEY=change-me \
+  cache-server --addr 0.0.0.0:50051 \
+    --tls-cert /certs/server.pem --tls-key /certs/server.key \
+    --metrics-addr 0.0.0.0:9100
+```
+
+The key file must be readable by uid 10001. Metrics are unauthenticated, so
+never publish that port beyond loopback or a private network.
+
+The Dockerfile has not been built or run yet (no Docker on the machine where it
+was written), so treat it as untested and no image size is claimed.
+
 ## How it works
 
 The cache key is a BLAKE3 hash of a scheme version, the build command, the
@@ -238,6 +277,7 @@ tests/common/mod.rs       test harness (spawns a real server)
 tests/data/tls/           self-signed fixture cert/key for TLS tests
 scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness
+Dockerfile                multi-stage image for cache-server
 monitoring/               Prometheus config, Grafana dashboard, compose file
 .github/workflows/ci.yml  test matrix + fmt/clippy gates
 ```
