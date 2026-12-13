@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["build", "cache", "blake3", "grpc"]
 categories = ["development-tools::build-utils", "caching"]
+exclude = ["monitoring/", "deploy/", "Dockerfile", ".dockerignore"]
 
 [dependencies]
 blake3 = "1"
@@ -22,6 +23,7 @@ clap = { version = "4", features = ["derive", "env"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tokio-stream = "0.1"
 uuid = { version = "1", features = ["v4"] }
+prometheus-client = "0.26.0"
 
 [build-dependencies]
 tonic-build = "0.12"

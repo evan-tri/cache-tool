@@ -1,9 +1,16 @@
 #![allow(clippy::result_large_err)]
 
 use clap::Parser;
+use prometheus_client::encoding::EncodeLabelSet;
+use prometheus_client::metrics::counter::Counter;
+use prometheus_client::metrics::family::Family;
+use prometheus_client::metrics::gauge::Gauge;
+use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
+use prometheus_client::registry::Registry;
 use rusqlite::{Connection, params};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{
@@ -53,6 +60,134 @@ struct Args {
     /// TLS private key (PEM). Requires --tls-cert.
     #[arg(long = "tls-key", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+
+    /// Serve Prometheus metrics at http://<addr>/metrics. Off by default. The
+    /// endpoint has no authentication and no TLS: bind it to loopback or a
+    /// private network, never a public address.
+    #[arg(long = "metrics-addr")]
+    metrics_addr: Option<String>,
+}
+
+const CHECK: &str = "check";
+const GET: &str = "get";
+const PUT: &str = "put";
+const HIT: &str = "hit";
+const MISS: &str = "miss";
+const OK: &str = "ok";
+const ERROR: &str = "error";
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RequestLabels {
+    method: &'static str,
+    result: &'static str,
+}
+
+/// Counters are lock-free atomics, so recording on the hot path is a single
+/// atomic add. Gauges are refreshed after each upload, under the lock the
+/// eviction pass already holds.
+struct Metrics {
+    requests: Family<RequestLabels, Counter>,
+    bytes_served: Counter,
+    bytes_received: Counter,
+    fetch_seconds: Histogram,
+    evictions: Counter,
+    cache_bytes: Gauge,
+    cache_entries: Gauge,
+}
+
+impl Metrics {
+    fn new() -> (Arc<Self>, Registry) {
+        let m = Metrics {
+            requests: Family::default(),
+            bytes_served: Counter::default(),
+            bytes_received: Counter::default(),
+            // 1 ms to about 65 s in 17 doubling steps: covers a 1 MB fetch on
+            // loopback through a 100 MB fetch over a slow link.
+            fetch_seconds: Histogram::new(exponential_buckets(0.001, 2.0, 17)),
+            evictions: Counter::default(),
+            cache_bytes: Gauge::default(),
+            cache_entries: Gauge::default(),
+        };
+        let mut r = Registry::default();
+        r.register(
+            "cache_requests",
+            "Requests by method and result (hit/miss for check and get, ok for put, error for failures)",
+            m.requests.clone(),
+        );
+        r.register(
+            "cache_bytes_served",
+            "Blob bytes streamed to clients by Get",
+            m.bytes_served.clone(),
+        );
+        r.register(
+            "cache_bytes_received",
+            "Blob bytes accepted from clients by Put",
+            m.bytes_received.clone(),
+        );
+        r.register(
+            "cache_fetch_duration_seconds",
+            "Time to stream a whole blob for a Get, from request to last chunk handed to the transport",
+            m.fetch_seconds.clone(),
+        );
+        r.register(
+            "cache_evictions",
+            "Blobs evicted to stay under the size cap",
+            m.evictions.clone(),
+        );
+        r.register(
+            "cache_stored_bytes",
+            "Total size of blobs in the cache",
+            m.cache_bytes.clone(),
+        );
+        r.register(
+            "cache_stored_blobs",
+            "Number of blobs in the cache",
+            m.cache_entries.clone(),
+        );
+        (Arc::new(m), r)
+    }
+
+    fn count(&self, method: &'static str, result: &'static str) {
+        self.requests
+            .get_or_create(&RequestLabels { method, result })
+            .inc();
+    }
+}
+
+async fn serve_metrics(listener: tokio::net::TcpListener, registry: Arc<Registry>) {
+    loop {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            continue;
+        };
+        let registry = registry.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let mut parts = head.split_whitespace();
+                let (method, path) = (parts.next(), parts.next());
+                let response = if method == Some("GET")
+                    && path.is_some_and(|p| p.split('?').next() == Some("/metrics"))
+                {
+                    let mut body = String::new();
+                    if prometheus_client::encoding::text::encode(&mut body, &registry).is_err() {
+                        body.clear();
+                    }
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/openmetrics-text; version=1.0.0; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            })
+            .await;
+        });
+    }
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -172,7 +307,7 @@ impl Db {
         .await;
     }
 
-    async fn evict(&self, blobs: PathBuf, max_bytes: u64) {
+    async fn evict(&self, blobs: PathBuf, max_bytes: u64, metrics: Arc<Metrics>) {
         let db = self.clone();
         let _ = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
             let conn = db.0.lock().unwrap();
@@ -182,6 +317,9 @@ impl Db {
 
             let mut excess = (total as u64).saturating_sub(max_bytes);
             if excess == 0 {
+                let count: i64 = conn.query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))?;
+                metrics.cache_bytes.set(total);
+                metrics.cache_entries.set(count);
                 return Ok(());
             }
 
@@ -204,8 +342,17 @@ impl Db {
                 }
                 conn.execute("DELETE FROM blobs WHERE hash = ?1", params![hash])?;
                 excess = excess.saturating_sub(size as u64);
+                metrics.evictions.inc();
                 eprintln!("cache-server: evicted {}", &hash[..12.min(hash.len())]);
             }
+
+            let (total, count): (i64, i64) = conn.query_row(
+                "SELECT COALESCE(SUM(size), 0), COUNT(*) FROM blobs",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            metrics.cache_bytes.set(total);
+            metrics.cache_entries.set(count);
 
             Ok(())
         })
@@ -218,6 +365,7 @@ struct CacheService {
     tmp: PathBuf,
     db: Db,
     max_bytes: u64,
+    metrics: Arc<Metrics>,
 }
 
 impl CacheService {
@@ -281,8 +429,12 @@ impl Cache for CacheService {
     ) -> Result<Response<CheckResponse>, Status> {
         let hash = request.into_inner().hash;
 
-        let exists = tokio::fs::metadata(self.blob_path(&hash)?).await.is_ok();
+        let path = self.blob_path(&hash).inspect_err(|_| {
+            self.metrics.count(CHECK, ERROR);
+        })?;
+        let exists = tokio::fs::metadata(path).await.is_ok();
 
+        self.metrics.count(CHECK, if exists { HIT } else { MISS });
         if exists {
             self.db.touch(hash).await;
         }
@@ -294,26 +446,41 @@ impl Cache for CacheService {
 
     async fn get(&self, request: Request<GetRequest>) -> Result<Response<Self::GetStream>, Status> {
         let hash = request.into_inner().hash;
-        let path = self.blob_path(&hash)?;
+        let path = self.blob_path(&hash).inspect_err(|_| {
+            self.metrics.count(GET, ERROR);
+        })?;
 
-        let mut file = tokio::fs::File::open(&path)
-            .await
-            .map_err(|_| Status::not_found("blob not found"))?;
+        let started = Instant::now();
+        let mut file = match tokio::fs::File::open(&path).await {
+            Ok(file) => file,
+            Err(_) => {
+                self.metrics.count(GET, MISS);
+                return Err(Status::not_found("blob not found"));
+            }
+        };
 
+        self.metrics.count(GET, HIT);
         self.db.touch(hash).await;
+        let metrics = self.metrics.clone();
 
         let (tx, rx) = tokio::sync::mpsc::channel(4);
 
         tokio::spawn(async move {
             let mut buf = vec![0u8; CHUNK_SIZE];
+            let mut sent: u64 = 0;
+            let mut complete = false;
             loop {
                 match file.read(&mut buf).await {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        complete = true;
+                        break;
+                    }
                     Ok(n) => {
                         let chunk = buf[..n].to_vec();
                         if tx.send(Ok(GetResponse { chunk })).await.is_err() {
                             break;
                         }
+                        sent += n as u64;
                     }
                     Err(e) => {
                         let _ = tx.send(Err(Status::internal(e.to_string()))).await;
@@ -321,12 +488,30 @@ impl Cache for CacheService {
                     }
                 }
             }
+            metrics.bytes_served.inc_by(sent);
+            if complete {
+                metrics
+                    .fetch_seconds
+                    .observe(started.elapsed().as_secs_f64());
+            }
         });
 
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn put(
+        &self,
+        request: Request<tonic::Streaming<PutRequest>>,
+    ) -> Result<Response<PutResponse>, Status> {
+        let result = self.put_inner(request).await;
+        self.metrics
+            .count(PUT, if result.is_ok() { OK } else { ERROR });
+        result
+    }
+}
+
+impl CacheService {
+    async fn put_inner(
         &self,
         request: Request<tonic::Streaming<PutRequest>>,
     ) -> Result<Response<PutResponse>, Status> {
@@ -374,8 +559,11 @@ impl Cache for CacheService {
             return Err(Status::internal(format!("rename failed: {e}")));
         }
 
+        self.metrics.bytes_received.inc_by(written);
         self.db.record(claimed, written).await;
-        self.db.evict(self.blobs.clone(), self.max_bytes).await;
+        self.db
+            .evict(self.blobs.clone(), self.max_bytes, self.metrics.clone())
+            .await;
 
         Ok(Response::new(PutResponse { ok: true }))
     }
@@ -399,14 +587,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let max_bytes = (args.max_size_gb * 1024.0 * 1024.0 * 1024.0) as u64;
 
+    let (metrics, registry) = Metrics::new();
+
     let service = CacheService {
         blobs: blobs.clone(),
         tmp,
         db: db.clone(),
         max_bytes,
+        metrics: metrics.clone(),
     };
 
-    db.evict(blobs, max_bytes).await;
+    db.evict(blobs, max_bytes, metrics).await;
+
+    if let Some(metrics_addr) = &args.metrics_addr {
+        let listener = tokio::net::TcpListener::bind(metrics_addr).await?;
+        println!(
+            "cache-server metrics at http://{}/metrics",
+            listener.local_addr()?
+        );
+        tokio::spawn(serve_metrics(listener, Arc::new(registry)));
+    }
 
     let addr: std::net::SocketAddr = args.addr.parse()?;
     let tls_enabled = args.tls_cert.is_some();

@@ -1,0 +1,23 @@
+# Prometheus + Grafana for local use. Ports are published on loopback only.
+#   docker compose -f monitoring/docker-compose.yml up
+# Prometheus: http://127.0.0.1:9090   Grafana: http://127.0.0.1:3000
+# Grafana's default login is admin / admin and it asks you to change it.
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:latest
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus

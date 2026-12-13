@@ -62,7 +62,8 @@ cache-server [--addr 127.0.0.1:50051] \
              [--storage ./cache-storage] \
              [--max-size-gb 10] \
              [--api-key <key>] \
-             [--tls-cert <path> --tls-key <path>]
+             [--tls-cert <path> --tls-key <path>] \
+             [--metrics-addr 127.0.0.1:9100]
 ```
 
 Without `--api-key` there is no authentication. That's fine on `127.0.0.1` and
@@ -73,6 +74,29 @@ Without `--tls-cert` and `--tls-key` the server speaks plain gRPC. Same story:
 fine on localhost, and anywhere else your API key would go over the network in
 the clear. The two flags have to be given together. A self-signed certificate
 works (point clients at it with `--ca-cert`).
+
+#### Metrics
+
+`--metrics-addr` starts a separate HTTP listener serving Prometheus metrics at
+`/metrics`. It is off by default. The endpoint has no authentication and no
+TLS, so keep it on loopback or a private network and never open its port to the
+internet. Metrics:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `cache_requests_total{method,result}` | counter | `method` is `check`, `get` or `put`. `result` is `hit`/`miss` for check and get, `ok` for put, `error` for rejected or failed requests. Requests refused by API-key auth are not counted. |
+| `cache_bytes_served_total` | counter | Blob bytes streamed out by Get |
+| `cache_bytes_received_total` | counter | Blob bytes stored by Put |
+| `cache_fetch_duration_seconds` | histogram | Server-side time to stream a whole blob, 1 ms to 65 s in doubling buckets |
+| `cache_evictions_total` | counter | Blobs evicted by the size cap |
+| `cache_stored_bytes`, `cache_stored_blobs` | gauge | Cache size and entry count, refreshed after each upload |
+
+Hit rate is `rate(cache_requests_total{method="get",result="hit"}[5m])` over
+hits plus misses. p99 fetch time is
+`histogram_quantile(0.99, sum by (le) (rate(cache_fetch_duration_seconds_bucket[5m])))`.
+Fetch duration is measured on the server and is not the latency a client sees.
+A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
+The dashboard JSON has not yet been loaded into a running Grafana.
 
 ## How it works
 
@@ -104,19 +128,19 @@ key is wrong, or a transfer dies halfway, you get a warning and a normal build.
 ## Tests
 
 ```bash
-cargo test                                    # 34 tests
+cargo test                                    # 35 tests
 cargo build --release && scripts/e2e.sh       # 26 end-to-end checks
 ```
 
 - **Unit tests** (`src/main.rs`, 14) check the hashing rules: renaming a file
   changes the key, moving bytes between files changes it, a declared output
   doesn't, inputs come back sorted.
-- **Integration tests** (`tests/server.rs`, 20) start a real `cache-server` and
+- **Integration tests** (`tests/server.rs`, 21) start a real `cache-server` and
   talk to it over gRPC. They cover uploads bigger than one frame, malformed
   streams, path traversal attempts, LRU eviction order, rebuilding the index
   after `metadata.db` is deleted, auth on every call, and TLS (trusted cert
   works, untrusted self-signed cert is rejected, plaintext is rejected by a
-  TLS-only server).
+  TLS-only server), and that the metrics counters move with traffic.
 - **End-to-end** (`scripts/e2e.sh`, 26) runs the real client binary through
   local hit, remote hit and build, exit code passthrough, what happens when the
   server is unreachable or the key is wrong, and the same again over TLS.
@@ -214,6 +238,7 @@ tests/common/mod.rs       test harness (spawns a real server)
 tests/data/tls/           self-signed fixture cert/key for TLS tests
 scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness
+monitoring/               Prometheus config, Grafana dashboard, compose file
 .github/workflows/ci.yml  test matrix + fmt/clippy gates
 ```
 

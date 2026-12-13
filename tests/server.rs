@@ -459,3 +459,66 @@ async fn a_plaintext_client_cannot_reach_a_tls_only_server() {
         .await
         .expect_err("a TLS-only server must not answer a plaintext request");
 }
+
+// -------------------------------------------------------------- Metrics
+
+/// Reads one sample value, e.g. `cache_bytes_served_total`, or a labelled
+/// series such as `cache_requests_total{method="get",result="hit"}`.
+fn metric(body: &str, series: &str) -> f64 {
+    body.lines()
+        .find_map(|line| {
+            let (name, value) = line.rsplit_once(' ')?;
+            (name == series).then(|| value.parse().ok()).flatten()
+        })
+        .unwrap_or(0.0)
+}
+
+#[tokio::test]
+async fn metrics_counters_move_with_traffic() {
+    let server = TestServer::start_with_metrics();
+    let mut client = server.client().await;
+
+    let before = server.scrape_metrics();
+    assert_eq!(metric(&before, "cache_bytes_served_total"), 0.0);
+
+    let hash = test_hash("metrics");
+    let data = vec![7u8; 200_000];
+    let missing = test_hash("metrics-missing");
+
+    assert!(!check(&mut client, &missing).await.unwrap());
+    put_blob(&mut client, &hash, &data).await.unwrap();
+    assert!(check(&mut client, &hash).await.unwrap());
+    assert_eq!(get_blob(&mut client, &hash).await.unwrap(), data);
+    assert_eq!(
+        get_blob(&mut client, &missing).await.unwrap_err().code(),
+        Code::NotFound
+    );
+
+    // The fetch histogram and byte counter are updated by a background task
+    // after the last chunk is sent, so allow a moment for them to land.
+    let mut body = server.scrape_metrics();
+    for _ in 0..50 {
+        if metric(&body, "cache_fetch_duration_seconds_count") >= 1.0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        body = server.scrape_metrics();
+    }
+
+    let req = |m: &str, r: &str| {
+        metric(
+            &body,
+            &format!("cache_requests_total{{method=\"{m}\",result=\"{r}\"}}"),
+        )
+    };
+    assert_eq!(req("check", "hit"), 1.0);
+    assert_eq!(req("check", "miss"), 1.0);
+    assert_eq!(req("put", "ok"), 1.0);
+    assert_eq!(req("get", "hit"), 1.0);
+    assert_eq!(req("get", "miss"), 1.0);
+    assert_eq!(metric(&body, "cache_bytes_received_total"), 200_000.0);
+    assert_eq!(metric(&body, "cache_bytes_served_total"), 200_000.0);
+    assert_eq!(metric(&body, "cache_fetch_duration_seconds_count"), 1.0);
+    assert_eq!(metric(&body, "cache_stored_blobs"), 1.0);
+    assert_eq!(metric(&body, "cache_stored_bytes"), 200_000.0);
+}
