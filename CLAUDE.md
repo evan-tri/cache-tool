@@ -19,6 +19,7 @@ scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness (loopback only)
 scripts/remote-timing.sh  p50/p99 fetch timing (runs examples/remote_timing.rs)
 benches/hot_paths.rs      criterion micro-benchmarks
+docs/testing.md           what the tests cover and what they miss
 Dockerfile                multi-stage cache-server image
 monitoring/               Prometheus config, Grafana dashboard, compose file
 deploy/                   VM setup script, systemd unit, EC2 guide
@@ -41,7 +42,7 @@ cargo publish --dry-run                     # packages 23 files, no --allow-dirt
 
 Benchmarks: `cargo bench --bench hot_paths` (a bare `cargo bench -- --quick` fails: the lib and bin test harnesses reject the flag).
 
-If a test or check count changes, update the numbers here and in `README.md`.
+If a test or check count changes, update the numbers here, in `README.md` and in `docs/testing.md`.
 
 ## Constraints
 

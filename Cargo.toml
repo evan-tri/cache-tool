@@ -16,6 +16,7 @@ exclude = [
     "scripts/remote-timing.sh",
     ".gitattributes",
     "monitoring/",
+    "docs/",
     "deploy/",
     "Dockerfile",
     ".dockerignore",

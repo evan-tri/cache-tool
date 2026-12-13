@@ -22,12 +22,37 @@ and no build happens.
 
 ## Install
 
+You need a Rust toolchain. You don't need `protoc`; the build script parses the
+`.proto` file with [`protox`](https://crates.io/crates/protox).
+
 ```bash
-cargo build --release
+git clone https://github.com/evan-tri/cache-tool.git
+cd cache-tool
+cargo install --path .
 ```
 
-The binaries end up in `target/release/`. You don't need `protoc`; the build
-script parses the `.proto` file with [`protox`](https://crates.io/crates/protox).
+This installs `cache-tool` and `cache-server`.
+
+## Sharing a cache between machines
+
+On the machine that will hold the cache:
+
+```bash
+export CACHE_SERVER_API_KEY=pick-a-long-random-key
+cache-server --addr 0.0.0.0:50051 --tls-cert server.pem --tls-key server.key
+```
+
+On each machine that builds:
+
+```bash
+export CACHE_TOOL_API_KEY=pick-a-long-random-key
+cache-tool --remote https://HOST:50051 --ca-cert server.pem \
+  --outputs target/release/myapp -- cargo build --release
+```
+
+`server.pem` must be a certificate that names `HOST`. With a CA-signed one you
+can leave out `--ca-cert`. To try it on a single machine first, run
+`cache-server` with no flags and use `--remote http://127.0.0.1:50051`.
 
 ## Usage
 
@@ -173,50 +198,11 @@ cargo test                                    # 42 tests
 cargo build --release && scripts/e2e.sh       # 26 end-to-end checks
 ```
 
-- **Unit tests** (`src/main.rs`, 18) check the hashing rules: renaming a file
-  changes the key, moving bytes between files changes it, a declared output
-  doesn't, inputs come back sorted. Four of them are `proptest` properties
-  over generated file trees (24 cases each): tar+zstd pack then unpack
-  reproduces every file and empty directory, the local store step keeps the
-  archive byte for byte, the key is the same wherever the tree lives and in
-  whatever order it was written, and changing any one file changes the key.
-- **Integration tests** (`tests/server.rs`, 21) start a real `cache-server` and
-  talk to it over gRPC. They cover uploads bigger than one frame, malformed
-  streams, path traversal attempts, LRU eviction order, rebuilding the index
-  after `metadata.db` is deleted, auth on every call, and TLS (trusted cert
-  works, untrusted self-signed cert is rejected, plaintext is rejected by a
-  TLS-only server), and that the metrics counters move with traffic.
-- **Property test** (`tests/properties.rs`, 1) stores generated blobs (empty,
-  small, and straddling the 64 KiB chunk size, uploaded in several chunk sizes)
-  on a real server and checks each comes back identical (16 cases).
-- **Crash tests** (`tests/crash.rs`, 2) interrupt an upload partway, after
-  the server has written 512 KiB of a 1 MiB blob to its temp file, and assert
-  that happened before interrupting. In one the client cancels the RPC while
-  four readers loop on Check and Get; every read must be a miss or the full
-  byte-identical blob, and the temp file must be cleaned up. In the other the
-  server process is hard-killed (SIGKILL or TerminateProcess) and restarted on
-  the same storage: the key is a miss, nothing in `tmp/` survives, and the key
-  can be uploaded again. They wait on observed file sizes, not fixed delays.
-  These tests found one bug, fixed in the server: a cancelled upload dropped the
-  handler without running its cleanup and leaked the temp file until the next
-  restart. Readers were never affected.
-  Limits: they show readers never observe a partial blob, not that data
-  survives power loss (the server `sync_all`s the temp file but not the
-  directory). The local cache uses the same temp file and rename, covered by a
-  property test, but there is no kill test for the client.
-- **End-to-end** (`scripts/e2e.sh`, 26) runs the real client binary through
-  local hit, remote hit and build, exit code passthrough, what happens when the
-  server is unreachable or the key is wrong, and the same again over TLS.
-
-I also tried breaking the design on purpose (16 mutations) to see whether the
-tests would notice. 13 were caught. The three that weren't:
-
-- Deleting the input sort isn't noticed on Windows, because NTFS already
-  returns entries in name order. Reversing the sort is caught. The deletion
-  only matters on ext4 and network filesystems, which is why CI also runs Linux
-  and macOS.
-- Removing either one of the two write-once checks alone isn't noticed, since
-  the other still stops an overwrite. Removing both is caught.
+The tests cover the hashing rules, archive round trips, the gRPC server
+(including auth, TLS and eviction), interrupted uploads and the client binary
+end to end. CI runs them on Linux, Windows and macOS.
+[`docs/testing.md`](docs/testing.md) says what each group checks and what it
+doesn't.
 
 ## Benchmarks
 
@@ -238,44 +224,28 @@ writing the blob. It stays roughly the same however long the build takes. In
 return, a build of about a minute turns into under a second when nothing has
 changed, whether the blob comes from disk or the network.
 
-An earlier version of this benchmark used random data as the artifact, which
-doesn't compress at all, so remote hits looked much slower than local ones.
-Real binaries compress well, which is why the two are close now.
+### Fetch timing
 
-## Fetch timing
+Time for one `Get` RPC on an open connection, from sending the request to
+receiving the last byte. Artifacts are random bytes, so they don't compress.
+Nothing is written to disk or unpacked.
 
-How long a cache hit takes to download, by artifact size. The artifacts are
-random bytes, so they do not compress and the server sends exactly that many
-bytes. Each size is uploaded once and fetched N times.
+| Artifact | p50 | p99 |
+|---|---|---|
+| 1 MiB | 5.6 ms | 20.3 ms |
+| 10 MiB | 45.0 ms | 100.1 ms |
+| 100 MiB | 487.3 ms | 637.0 ms |
 
-What is timed: one `Get` RPC, from sending the request to receiving the last
-byte, on a connection that is already open. Nothing is written to disk or
-unpacked, and the `Check` call the real client makes first is not included. One
-untimed fetch runs before the timed ones. p99 is nearest-rank, so with N = 30 it
-is the slowest run.
-
-| Artifact | local (loopback) p50 | local (loopback) p99 | remote p50 | remote p99 |
-|---|---|---|---|---|
-| 1 MiB | 5.6 ms | 20.3 ms | not yet measured | not yet measured |
-| 10 MiB | 45.0 ms | 100.1 ms | not yet measured | not yet measured |
-| 100 MiB | 487.3 ms | 637.0 ms | not yet measured | not yet measured |
-
-Loopback numbers: N = 30, plain HTTP, server and client on the same machine
-(Windows 11, AMD Ryzen 7 3700X, 16 GB RAM), one run of the harness. They show
-the cost of the server and the gRPC stack, not of any network.
-
-To fill in the remote column, run the server on a machine on another network
-(see the Server section), then from a client machine:
+These are loopback numbers: N = 30 (so p99 is the slowest run), plain HTTP,
+server and client on one machine (Windows 11, AMD Ryzen 7 3700X, 16 GB RAM).
+They show the cost of the server and gRPC stack, not of any network. Timing over
+a real network has not been measured yet. To measure it against your own server:
 
 ```bash
 scripts/remote-timing.sh --remote https://HOST:50051 --api-key KEY --ca-cert ca.pem --runs 30
 ```
 
-`--ca-cert` is only needed for a self-signed or private CA, and the API key can
-come from `CACHE_TOOL_API_KEY`. Use `--runs` and `--sizes-mib 1,10,100` to
-change N and the sizes. It needs a Rust toolchain, nothing else.
-
-## Micro-benchmarks
+### Micro-benchmarks
 
 `cargo bench` runs [criterion](https://crates.io/crates/criterion) benchmarks
 for BLAKE3 hashing of a source tree, tar+zstd pack and unpack (1 and 10 MiB,
@@ -329,29 +299,6 @@ that's probably what most small deployments of `cache-server` look like.
 - Outputs are restored whole. No partial or incremental restore.
 - Eviction runs after every upload. That's fine for personal use, but a busy
   shared server would want it debounced.
-
-## Project layout
-
-```
-build.rs                  protox + tonic-build codegen
-proto/cache.proto         Check / Get / Put service definition
-src/lib.rs                generated gRPC types, shared by both binaries
-src/main.rs               cache-tool client
-src/bin/cache-server.rs   cache-server
-tests/server.rs           gRPC integration tests
-tests/properties.rs       property test: blobs round-trip through a real server
-tests/crash.rs            crash tests: interrupted uploads are never visible
-tests/common/mod.rs       test harness (spawns a real server)
-tests/data/tls/           self-signed fixture cert/key for TLS tests
-scripts/e2e.sh            CLI end-to-end checks
-scripts/bench.sh          benchmark harness
-scripts/remote-timing.sh  remote fetch p50/p99 harness (examples/remote_timing.rs)
-benches/hot_paths.rs      criterion micro-benchmarks
-Dockerfile                multi-stage image for cache-server
-monitoring/               Prometheus config, Grafana dashboard, compose file
-deploy/                   VM setup script, systemd unit, EC2 guide
-.github/workflows/ci.yml  test matrix, e2e, quick bench, fmt/clippy gates
-```
 
 ## License
 
