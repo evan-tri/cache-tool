@@ -85,5 +85,5 @@ Done means: CI is green, the server runs somewhere public, the README has a benc
 README extras (also authorized):
 
 - [x] **Architecture diagram** in the README (two Mermaid diagrams under "How it works"; GitHub renders them, crates.io shows the source).
-- [ ] **Demo GIF**, 60 to 90 seconds. Recorded by the owner.
+- [x] **Demo GIF**, 60 to 90 seconds. Recorded by the owner. `docs/demo.gif`, 16.7 s: the owner kept it short rather than pad it; it shows miss, local hit, remote hit from GCE and the restored binary running. The README embeds it by raw GitHub URL because `docs/` is excluded from the crate.
 - [x] **AI coding tools disclosure.** Say in the README that Claude Code was used, and how its output is checked (every change is gated by the checks above).

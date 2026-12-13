@@ -20,6 +20,13 @@ cache-tool: local hit 5c0abb9c7baa
 
 and no build happens.
 
+![Demo: a miss that builds, a local hit, then a remote hit on a fresh cache](https://raw.githubusercontent.com/evan-tri/cache-tool/master/docs/demo.gif)
+
+The demo builds a small Rust program against the Google Compute Engine server
+described under [Fetch timing](#fetch-timing): a miss that compiles and
+uploads, a local hit, then the local cache and `target` are deleted and the same
+command is a remote hit. The restored binary runs.
+
 ## Install
 
 You need a Rust toolchain. You don't need `protoc`; the build script parses the
