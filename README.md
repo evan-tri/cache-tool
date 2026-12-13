@@ -259,16 +259,26 @@ Time for one `Get` RPC on an open connection, from sending the request to
 receiving the last byte. Artifacts are random bytes, so they don't compress.
 Nothing is written to disk or unpacked.
 
-| Artifact | p50 | p99 |
-|---|---|---|
-| 1 MiB | 5.6 ms | 20.3 ms |
-| 10 MiB | 45.0 ms | 100.1 ms |
-| 100 MiB | 487.3 ms | 637.0 ms |
+| Artifact | Loopback p50 | Loopback p99 | Remote p50 | Remote p99 |
+|---|---|---|---|---|
+| 1 MiB | 5.6 ms | 20.3 ms | 69.2 ms | 81.7 ms |
+| 10 MiB | 45.0 ms | 100.1 ms | 400.3 ms | 457.4 ms |
+| 100 MiB | 487.3 ms | 637.0 ms | 3694.6 ms | 4858.9 ms |
 
-These are loopback numbers: N = 30 (so p99 is the slowest run), plain HTTP,
-server and client on one machine (Windows 11, AMD Ryzen 7 3700X, 16 GB RAM).
-They show the cost of the server and gRPC stack, not of any network. Timing over
-a real network has not been measured yet. To measure it against your own server:
+N = 30 for every cell, so p99 is the slowest run.
+
+- **Loopback:** plain HTTP, server and client on one machine (Windows 11, AMD
+  Ryzen 7 3700X, 16 GB RAM). This shows the cost of the server and gRPC stack,
+  not of any network.
+- **Remote:** a Google Compute Engine `e2-small` VM (2 vCPU, 2 GB RAM) in
+  `us-central1-f`, with a self-signed TLS certificate. The client was the same
+  Windows 11 machine, at home over Wi-Fi. One session, not repeated at other
+  times of day. Throughput at p50 levels off at about 26 to 28 MB/s from 10 MiB
+  up, so these numbers mostly reflect that Wi-Fi and internet path, not the
+  server. Your numbers will depend on your own connection and distance from the
+  server.
+
+To measure it against your own server:
 
 ```bash
 scripts/remote-timing.sh --remote https://HOST:50051 --api-key KEY --ca-cert ca.pem --runs 30

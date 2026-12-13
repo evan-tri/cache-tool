@@ -76,7 +76,7 @@ Authorized work. It overrides "no new features" above; every other constraint st
 - [ ] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README. Written; the current workflow has not yet run on GitHub.
 - [ ] **Docker.** The server in a Docker image with a small base image and a documented run command. CI job `docker` builds and smoke-tests the image (`scripts/docker-smoke.sh`); not yet run on GitHub, so size is still unmeasured. Read it from that job's log, then put it in the README.
 - [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. `deploy/` is ready; `setup.sh` is shellcheck-clean (0.11.0), gated in CI.
-- [ ] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Harness and loopback numbers done; remote column unmeasured.
+- [x] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Measured once from a home Wi-Fi client to a GCE `e2-small` in `us-central1-f`; both columns are in the README.
 - [ ] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README. `--metrics-addr` and dashboard JSON done; the `docker` CI job checks the dashboard provisions and its queries parse (not yet run on GitHub); screenshot pending.
 - [x] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
 
