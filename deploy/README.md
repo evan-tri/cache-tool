@@ -2,7 +2,8 @@
 
 `setup.sh` has been run, unchanged, on a Google Compute Engine VM (December
 2026); the remote timing numbers and the Grafana screenshot in the main README
-come from that server. The EC2 steps below have not been run. Nothing here
+come from that server, which was deleted after measuring to avoid ongoing
+cost. The EC2 steps below have not been run. Nothing here
 contacts a cloud service on its own: you create the VM, then run the script on
 it.
 

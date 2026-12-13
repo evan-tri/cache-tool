@@ -280,10 +280,11 @@ N = 30 for every cell, so p99 is the slowest run.
   not of any network.
 - **Remote:** a Google Compute Engine `e2-small` VM (2 vCPU, 2 GB RAM) in
   `us-central1-f`, with a self-signed TLS certificate. The client was the same
-  Windows 11 machine, at home over Wi-Fi. One session, not repeated at other
-  times of day. Throughput at p50 levels off at about 26 to 28 MB/s from 10 MiB
-  up, so these numbers mostly reflect that Wi-Fi and internet path, not the
-  server. Your numbers will depend on your own connection and distance from the
+  Windows 11 machine, at home over Wi-Fi. Measured on 2026-12-13 in one
+  session, not repeated at other times of day; the VM was deleted afterwards,
+  so there is no public server to try. Throughput at p50 levels off at about 26
+  to 28 MB/s from 10 MiB up, so these numbers mostly reflect that Wi-Fi and
+  internet path, not the server. Your numbers will depend on your own connection and distance from the
   server.
 
 To measure it against your own server:

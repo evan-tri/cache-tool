@@ -75,12 +75,12 @@ Authorized work. It overrides "no new features" above; every other constraint st
 - [x] **Unit and property tests.** `cargo test` for unit tests and `proptest` for properties (for example, store then retrieve returns identical bytes; tar+zstd round trips for arbitrary inputs).
 - [x] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README. All jobs green on GitHub since run 49090647850 (2026-12-13).
 - [x] **Docker.** The server in a Docker image with a small base image and a documented run command. CI job `docker` builds and smoke-tests the image (`scripts/docker-smoke.sh`, 20 checks); 31.7 MB uncompressed, in the README.
-- [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. Deployed 2026-12-13 on a GCE `e2-small` in `us-central1-f` with `setup.sh` unchanged (self-signed TLS, 50051 open to the owner's IP only); GCE steps in `deploy/README.md`. Open: whether the VM stays up ("runs somewhere public").
+- [x] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. Deployed 2026-12-13 on a GCE `e2-small` in `us-central1-f` with `setup.sh` unchanged (self-signed TLS, 50051 open to the owner's IP only); GCE steps in `deploy/README.md`. The owner deleted the VM after measuring (2026-12-13) rather than pay to keep it running.
 - [x] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Measured once from a home Wi-Fi client to a GCE `e2-small` in `us-central1-f`; both columns are in the README.
 - [x] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README. Hit rate is computed from `check` requests (the client only sends `get` after a `check` hit). Screenshot `monitoring/dashboard.png` taken against the GCE server on 2026-12-13 with synthetic traffic.
 - [x] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
 
-Done means: CI is green, the server runs somewhere public, the README has a benchmark table (local and remote), and the crash test passes.
+Done means: CI is green, the server runs somewhere public, the README has a benchmark table (local and remote), and the crash test passes. "Runs somewhere public" was met while measuring; the owner chose not to keep a VM running, and the docs say so.
 
 README extras (also authorized):
 
