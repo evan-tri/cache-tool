@@ -167,7 +167,8 @@ CI builds the image on every push and runs
 [`scripts/docker-smoke.sh`](scripts/docker-smoke.sh) against it: the real
 client uploads a build, wipes its local cache and must get a remote hit from the
 container, and the container's metrics must count that traffic. The job log
-prints the image size. No size is quoted here until a run has measured it.
+prints the image size: 31.7 MB uncompressed (`docker image inspect`, CI run
+of 2026-12-13, `debian:bookworm-slim` base).
 
 ## How it works
 
