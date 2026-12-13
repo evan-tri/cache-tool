@@ -8,7 +8,14 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["build", "cache", "blake3", "grpc"]
 categories = ["development-tools::build-utils", "caching"]
-exclude = ["CLAUDE.md", ".claude/", "Phase 0 - Harden Existing Projects.md"]
+exclude = [
+    "CLAUDE.md",
+    ".claude/",
+    "Phase 0 - Harden Existing Projects.md",
+    "benches/",
+    "examples/",
+    "scripts/remote-timing.sh",
+]
 
 [dependencies]
 blake3 = "1"
@@ -24,9 +31,14 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 tokio-stream = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
-
 [build-dependencies]
 tonic-build = "0.12"
 protox = "0.7"
+
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "hot_paths"
+harness = false

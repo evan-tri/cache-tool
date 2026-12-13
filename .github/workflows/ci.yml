@@ -49,3 +49,35 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+
+  e2e:
+    name: e2e (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release --locked
+
+      - name: End-to-end checks
+        run: scripts/e2e.sh
+
+  bench:
+    name: bench (quick)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Quick mode: a short sample, enough to catch a bench that no longer
+      # runs or a large regression by eye. Shared runners are noisy, so this
+      # job does not fail on timings.
+      - name: Criterion benchmarks
+        run: cargo bench --bench hot_paths --locked -- --quick
