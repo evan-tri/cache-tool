@@ -14,6 +14,7 @@ exclude = [
     "benches/",
     "examples/",
     "scripts/remote-timing.sh",
+    "scripts/docker-smoke.sh",
     ".gitattributes",
     "monitoring/",
     "docs/",

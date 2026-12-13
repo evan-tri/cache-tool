@@ -50,6 +50,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Style notes (SC2012 ls-counting, SC2086 intentional word splitting)
+      # are below this threshold and allowed.
+      - name: Shellcheck
+        run: shellcheck --severity=warning scripts/*.sh deploy/setup.sh
+
   e2e:
     name: e2e (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -65,6 +70,23 @@ jobs:
 
       - name: End-to-end checks
         run: scripts/e2e.sh
+
+  docker:
+    name: docker + monitoring
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The image builds its own server; only the client is needed here.
+      - name: Build release client
+        run: cargo build --release --locked --bin cache-tool
+
+      - name: Image and monitoring smoke test
+        run: scripts/docker-smoke.sh
 
   bench:
     name: bench (quick)

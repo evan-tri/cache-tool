@@ -123,7 +123,9 @@ hits plus misses. p99 fetch time is
 `histogram_quantile(0.99, sum by (le) (rate(cache_fetch_duration_seconds_bucket[5m])))`.
 Fetch duration is measured on the server and is not the latency a client sees.
 A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
-The dashboard JSON has not yet been loaded into a running Grafana.
+CI starts that stack and checks that Grafana provisions the dashboard and that
+Prometheus accepts every panel query. That proves the dashboard loads, not that
+it looks right with real traffic: no screenshot yet.
 
 ### Docker
 
@@ -161,10 +163,33 @@ docker run -d --name cache-server \
 The key file must be readable by uid 10001. Metrics are unauthenticated, so
 never publish that port beyond loopback or a private network.
 
-The Dockerfile has not been built or run yet (no Docker on the machine where it
-was written), so treat it as untested and no image size is claimed.
+CI builds the image on every push and runs
+[`scripts/docker-smoke.sh`](scripts/docker-smoke.sh) against it: the real
+client uploads a build, wipes its local cache and must get a remote hit from the
+container, and the container's metrics must count that traffic. The job log
+prints the image size. No size is quoted here until a run has measured it.
 
 ## How it works
+
+```mermaid
+flowchart LR
+    inputs["source files<br/>+ command"] --> key["cache key<br/>(BLAKE3)"]
+    key --> local{"local<br/>cache?"}
+    local -- hit --> restore["restore outputs"]
+    local -- miss --> remote{"remote<br/>cache?"}
+    remote -- "hit (also saved locally)" --> restore
+    remote -- "miss or unreachable" --> build["run the build"]
+    build -- success --> archive["archive outputs<br/>(tar + zstd)"]
+    archive --> store["store locally,<br/>upload if remote set"]
+```
+
+```mermaid
+flowchart LR
+    client["cache-tool"] -- "gRPC Check / Get / Put<br/>API key, optional TLS" --> server["cache-server"]
+    server --> blobs[("blob files<br/>temp file + rename")]
+    server --> index[("SQLite index<br/>LRU eviction")]
+    server -. "--metrics-addr" .-> prom["Prometheus"] --> grafana["Grafana"]
+```
 
 The cache key is a BLAKE3 hash of a scheme version, the build command, the
 declared output paths, and then every source file (its path, its length and its
@@ -196,7 +221,11 @@ key is wrong, or a transfer dies halfway, you get a warning and a normal build.
 ```bash
 cargo test                                    # 42 tests
 cargo build --release && scripts/e2e.sh       # 26 end-to-end checks
+scripts/docker-smoke.sh                       # Docker image and monitoring stack
 ```
+
+`docker-smoke.sh` needs Docker with compose, `curl` and `jq`. CI runs it on
+Linux.
 
 The tests cover the hashing rules, archive round trips, the gRPC server
 (including auth, TLS and eviction), interrupted uploads and the client binary
@@ -299,6 +328,22 @@ that's probably what most small deployments of `cache-server` look like.
 - Outputs are restored whole. No partial or incremental restore.
 - Eviction runs after every upload. That's fine for personal use, but a busy
   shared server would want it debounced.
+
+## Use of AI tools
+
+Claude Code (Anthropic's coding assistant) was used throughout development to
+write code, tests, scripts and docs. Its output is held to the same gates as any
+other change, and nothing is committed unless all of them pass:
+
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
+- `cargo test`: 42 unit, integration, property and crash tests, on Linux,
+  macOS and Windows in CI
+- `scripts/e2e.sh`: 26 checks that drive the real binaries
+- `scripts/docker-smoke.sh`: the Docker image and monitoring stack, in CI
+- `shellcheck` on every script
+
+Performance numbers in this README come from running the benchmark scripts.
+None are estimated.
 
 ## License
 
