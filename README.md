@@ -1,5 +1,7 @@
 # cache-tool
 
+[![CI](https://github.com/evan-tri/cache-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/evan-tri/cache-tool/actions/workflows/ci.yml)
+
 A build cache you can share between machines. You put it in front of a build
 command, it hashes your source files, and if it has seen those exact inputs
 before it hands back the old output instead of building again.
@@ -155,6 +157,48 @@ An earlier version of this benchmark used random data as the artifact, which
 doesn't compress at all, so remote hits looked much slower than local ones.
 Real binaries compress well, which is why the two are close now.
 
+## Fetch timing
+
+How long a cache hit takes to download, by artifact size. The artifacts are
+random bytes, so they do not compress and the server sends exactly that many
+bytes. Each size is uploaded once and fetched N times.
+
+What is timed: one `Get` RPC, from sending the request to receiving the last
+byte, on a connection that is already open. Nothing is written to disk or
+unpacked, and the `Check` call the real client makes first is not included. One
+untimed fetch runs before the timed ones. p99 is nearest-rank, so with N = 30 it
+is the slowest run.
+
+| Artifact | local (loopback) p50 | local (loopback) p99 | remote p50 | remote p99 |
+|---|---|---|---|---|
+| 1 MiB | 5.6 ms | 20.3 ms | not yet measured | not yet measured |
+| 10 MiB | 45.0 ms | 100.1 ms | not yet measured | not yet measured |
+| 100 MiB | 487.3 ms | 637.0 ms | not yet measured | not yet measured |
+
+Loopback numbers: N = 30, plain HTTP, server and client on the same machine
+(Windows 11, AMD Ryzen 7 3700X, 16 GB RAM), one run of the harness. They show
+the cost of the server and the gRPC stack, not of any network.
+
+To fill in the remote column, run the server on a machine on another network
+(see the Server section), then from a client machine:
+
+```bash
+scripts/remote-timing.sh --remote https://HOST:50051 --api-key KEY --ca-cert ca.pem --runs 30
+```
+
+`--ca-cert` is only needed for a self-signed or private CA, and the API key can
+come from `CACHE_TOOL_API_KEY`. Use `--runs` and `--sizes-mib 1,10,100` to
+change N and the sizes. It needs a Rust toolchain, nothing else.
+
+## Micro-benchmarks
+
+`cargo bench` runs [criterion](https://crates.io/crates/criterion) benchmarks
+for BLAKE3 hashing of a source tree, tar+zstd pack and unpack (1 and 10 MiB,
+random and repetitive data), and a local cache hit through the real binary.
+Add `-- --quick` for a short pass; CI does this on Linux to check that the
+benchmarks still run. The pack and unpack benchmarks repeat the client's calls
+rather than calling its code, because that code lives in the binary.
+
 ## Design notes
 
 **Blobs are write-once.** If a `Put` arrives for a hash the server already has,
@@ -214,7 +258,9 @@ tests/common/mod.rs       test harness (spawns a real server)
 tests/data/tls/           self-signed fixture cert/key for TLS tests
 scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness
-.github/workflows/ci.yml  test matrix + fmt/clippy gates
+scripts/remote-timing.sh  remote fetch p50/p99 harness (examples/remote_timing.rs)
+benches/hot_paths.rs      criterion micro-benchmarks
+.github/workflows/ci.yml  test matrix, e2e, quick bench, fmt/clippy gates
 ```
 
 ## License
