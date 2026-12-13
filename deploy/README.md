@@ -1,8 +1,10 @@
-# Deploying cache-server on an EC2 VM
+# Deploying cache-server on a VM
 
-These are prepared instructions and scripts. They have not been run. Deploying,
-and measuring remote cache hits from a client on another network, are done by
-the repository owner. Nothing here contacts a cloud service.
+`setup.sh` has been run, unchanged, on a Google Compute Engine VM (December
+2026); the remote timing numbers and the Grafana screenshot in the main README
+come from that server. The EC2 steps below have not been run. Nothing here
+contacts a cloud service on its own: you create the VM, then run the script on
+it.
 
 ## What you get
 
@@ -11,7 +13,39 @@ user, with TLS, an API key from a root-only file, and storage in
 `/var/lib/cache-server`. The service restarts on failure and at boot. Metrics
 are bound to `127.0.0.1:9100` on the VM and are not reachable from outside.
 
-## Steps
+## Steps: Google Compute Engine
+
+This is what was done for the measured deployment.
+
+1. In the Cloud console, create a VM: Ubuntu LTS, x86_64. The measured server
+   was an `e2-small` (2 vCPU, 2 GB RAM) in `us-central1-f`. An `e2-micro` (1 GB
+   RAM) has not been tried; compiling on it may need swap, or build elsewhere. Check your account's
+   free-tier and credit terms yourself; this repo does not state prices.
+2. Firewall (VPC network -> Firewall), inbound:
+   - TCP 50051, source your own IP only, applied to the VM through a target
+     network tag.
+   - SSH: the default network's `default-allow-ssh` rule allows port 22 from
+     anywhere. Login is key-only, but you can narrow it to your IP.
+   - Do not open 9100 (metrics, unauthenticated).
+3. Put your SSH public key on the VM, either under the instance's SSH Keys
+   (the last word of the key line is the username) or in
+   `~/.ssh/authorized_keys` from the browser SSH session.
+4. Get a Linux binary and this `deploy/` directory onto the VM, exactly as in
+   step 3 of the EC2 steps below.
+5. Run `sudo ./deploy/setup.sh --binary ./cache-server`. Without `--domain` it
+   generates a self-signed certificate, and it looks up the VM's public IP and
+   puts it in the certificate. This worked unchanged on GCE.
+6. Read the key with `sudo cat /etc/cache-server/env`, and copy
+   `/etc/cache-server/tls/server.pem` to each client for `--ca-cert`.
+
+An ephemeral external IP changes if the VM is stopped and started, which
+invalidates the self-signed certificate (delete it and re-run the script).
+Reserve a static IP if the VM will be stopped.
+
+To delete it: remove the VM, its boot disk if it was kept, any reserved
+static IP, and the firewall rule.
+
+## Steps: EC2 (not yet run)
 
 1. In the AWS console, launch an Ubuntu LTS instance. Pick an instance type
    marked free-tier eligible for your account and check your account's current
