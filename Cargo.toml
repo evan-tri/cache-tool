@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["build", "cache", "blake3", "grpc"]
 categories = ["development-tools::build-utils", "caching"]
+exclude = ["CLAUDE.md", ".claude/", "Phase 0 - Harden Existing Projects.md"]
 
 [dependencies]
 blake3 = "1"
