@@ -135,16 +135,21 @@ fn install(tmp: &Path, final_path: &Path) -> std::io::Result<()> {
 }
 
 fn pack(outputs: &[String], dest: &Path) -> std::io::Result<()> {
+    pack_from(Path::new("."), outputs, dest)
+}
+
+/// Archives `outputs`, named relative to `base`, into `dest`.
+fn pack_from(base: &Path, outputs: &[String], dest: &Path) -> std::io::Result<()> {
     let file = std::fs::File::create(dest)?;
     let encoder = zstd::Encoder::new(file, 3)?;
     let mut archive = tar::Builder::new(encoder);
 
     for out in outputs {
-        let path = Path::new(out);
+        let path = base.join(out);
         if path.is_dir() {
-            archive.append_dir_all(path, path)?;
+            archive.append_dir_all(out, &path)?;
         } else {
-            archive.append_path(path)?;
+            archive.append_path_with_name(&path, out)?;
         }
     }
 
@@ -154,9 +159,13 @@ fn pack(outputs: &[String], dest: &Path) -> std::io::Result<()> {
 }
 
 fn unpack(src: &Path) -> std::io::Result<()> {
+    unpack_into(src, Path::new("."))
+}
+
+fn unpack_into(src: &Path, dest: &Path) -> std::io::Result<()> {
     let file = std::fs::File::open(src)?;
     let decoder = zstd::Decoder::new(file)?;
-    tar::Archive::new(decoder).unpack(".")
+    tar::Archive::new(decoder).unpack(dest)
 }
 
 async fn unpack_blocking(blob: &Path) -> Result<(), Error> {
@@ -652,5 +661,195 @@ mod tests {
             result.is_err(),
             "an unreadable file must fail the hash rather than be treated as empty"
         );
+    }
+
+    // --------------------------------------------------------- Properties
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::BTreeMap;
+
+        /// A generated tree: files by relative path, plus empty directories.
+        /// Names are lowercase and never end in a dot or space, so the same
+        /// tree can be materialised on Linux, macOS and Windows. File names
+        /// start with `f` and directory names with `d`/`e`, so a path is
+        /// never both a file and a directory.
+        #[derive(Debug, Clone)]
+        struct Tree {
+            files: BTreeMap<String, Vec<u8>>,
+            empty_dirs: Vec<String>,
+        }
+
+        fn segment(prefix: &'static str) -> impl Strategy<Value = String> {
+            "[a-z0-9_-]{0,6}".prop_map(move |tail| format!("{prefix}{tail}"))
+        }
+
+        fn dir_path() -> impl Strategy<Value = String> {
+            prop::collection::vec(segment("d"), 0..3).prop_map(|parts| parts.join("/"))
+        }
+
+        fn content() -> impl Strategy<Value = Vec<u8>> {
+            prop_oneof![
+                1 => Just(Vec::new()),
+                4 => prop::collection::vec(any::<u8>(), 1..2048),
+            ]
+        }
+
+        fn tree() -> impl Strategy<Value = Tree> {
+            let file = (dir_path(), segment("f"), content()).prop_map(|(dir, name, bytes)| {
+                let path = if dir.is_empty() {
+                    format!("{name}.bin")
+                } else {
+                    format!("{dir}/{name}.bin")
+                };
+                (path, bytes)
+            });
+            let empty_dir = (dir_path(), segment("e")).prop_map(|(dir, name)| {
+                if dir.is_empty() {
+                    name
+                } else {
+                    format!("{dir}/{name}")
+                }
+            });
+
+            (
+                prop::collection::vec(file, 0..8),
+                prop::collection::vec(empty_dir, 0..3),
+            )
+                .prop_map(|(files, empty_dirs)| Tree {
+                    files: files.into_iter().collect(),
+                    empty_dirs,
+                })
+        }
+
+        fn materialise(root: &Path, tree: &Tree) {
+            for dir in &tree.empty_dirs {
+                std::fs::create_dir_all(root.join(dir)).expect("create dir");
+            }
+            for (path, bytes) in &tree.files {
+                let full = root.join(path);
+                std::fs::create_dir_all(full.parent().unwrap()).expect("create parent");
+                std::fs::write(full, bytes).expect("write file");
+            }
+        }
+
+        /// Every entry under `root` as relative path -> Some(bytes) for files
+        /// or None for directories.
+        fn snapshot(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+            let mut map = BTreeMap::new();
+            for entry in WalkDir::new(root).min_depth(1) {
+                let entry = entry.expect("walk");
+                let relative = normalize(entry.path().strip_prefix(root).unwrap());
+                let value = entry
+                    .file_type()
+                    .is_file()
+                    .then(|| std::fs::read(entry.path()).expect("read"));
+                map.insert(relative, value);
+            }
+            map
+        }
+
+        fn scratch() -> Fixture {
+            let dir = Fixture::new(&[]);
+            std::fs::create_dir_all(dir.path()).expect("create scratch dir");
+            dir
+        }
+
+        fn config() -> ProptestConfig {
+            ProptestConfig {
+                cases: 24,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            // tar+zstd is lossless for arbitrary trees: same paths, same
+            // bytes, empty files and empty directories preserved.
+            #[test]
+            fn pack_then_unpack_reproduces_the_tree(tree in tree(), single in content()) {
+                let src = scratch();
+                materialise(&src.path().join("out"), &tree);
+                std::fs::create_dir_all(src.path().join("out")).unwrap();
+                std::fs::write(src.path().join("top.bin"), &single).unwrap();
+
+                let archive = src.path().join("archive.tmp");
+                let outputs = vec!["out".to_string(), "top.bin".to_string()];
+                pack_from(src.path(), &outputs, &archive).unwrap();
+
+                let dest = scratch();
+                unpack_into(&archive, dest.path()).unwrap();
+
+                let mut expected = snapshot(src.path());
+                expected.remove("archive.tmp");
+                prop_assert_eq!(snapshot(dest.path()), expected);
+            }
+
+            // The local-cache store path (pack to a temp file, install by
+            // rename) keeps the archive byte-for-byte, and a second install of
+            // the same key leaves the first blob in place.
+            #[test]
+            fn install_stores_and_returns_identical_bytes(tree in tree()) {
+                let src = scratch();
+                materialise(&src.path().join("out"), &tree);
+                std::fs::create_dir_all(src.path().join("out")).unwrap();
+
+                let cache = scratch();
+                let tmp = cache.path().join("tmp-1");
+                let blob = cache.path().join("blob");
+                pack_from(src.path(), &["out".to_string()], &tmp).unwrap();
+                let packed = std::fs::read(&tmp).unwrap();
+
+                install(&tmp, &blob).unwrap();
+                prop_assert!(!tmp.exists());
+                prop_assert_eq!(std::fs::read(&blob).unwrap(), packed.clone());
+
+                let second = cache.path().join("tmp-2");
+                std::fs::write(&second, b"a different archive").unwrap();
+                install(&second, &blob).unwrap();
+                prop_assert!(!second.exists());
+                prop_assert_eq!(std::fs::read(&blob).unwrap(), packed);
+            }
+
+            // The cache key depends on the tree's contents and nothing else:
+            // not where it lives, not the order files were written.
+            #[test]
+            fn the_hash_is_deterministic_and_location_independent(tree in tree()) {
+                let a = scratch();
+                materialise(a.path(), &tree);
+
+                let b = scratch();
+                for (path, bytes) in tree.files.iter().rev() {
+                    let full = b.path().join(path);
+                    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                    std::fs::write(full, bytes).unwrap();
+                }
+
+                let args = args(&OUT, &CMD);
+                let first = compute_hash(&args, a.path()).unwrap();
+                prop_assert_eq!(&first, &compute_hash(&args, a.path()).unwrap());
+                prop_assert_eq!(&first, &compute_hash(&args, b.path()).unwrap());
+            }
+
+            // Changing any one file's bytes changes the key.
+            #[test]
+            fn changing_any_file_changes_the_hash(tree in tree(), pick in any::<prop::sample::Index>()) {
+                prop_assume!(!tree.files.is_empty());
+                let dir = scratch();
+                materialise(dir.path(), &tree);
+                let args = args(&OUT, &CMD);
+                let before = compute_hash(&args, dir.path()).unwrap();
+
+                let path = tree.files.keys().nth(pick.index(tree.files.len())).unwrap();
+                let mut bytes = tree.files[path].clone();
+                bytes.push(0);
+                std::fs::write(dir.path().join(path), bytes).unwrap();
+
+                prop_assert_ne!(before, compute_hash(&args, dir.path()).unwrap());
+            }
+        }
     }
 }

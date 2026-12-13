@@ -233,6 +233,25 @@ async fn discard(path: &Path) {
     let _ = tokio::fs::remove_file(path).await;
 }
 
+/// Removes the temp file when dropped unless disarmed. tonic drops the handler
+/// future outright when the client cancels the RPC or the connection dies, so
+/// the error paths in put() never run in that case and would leak the temp file.
+struct TmpGuard(Option<PathBuf>);
+
+impl TmpGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TmpGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 // Takes `file` by value so it is closed on every exit path before the caller
 // runs cleanup. Windows refuses to delete a file that is still open, and
 // discard() ignores that failure by design, so a temp file written by a
@@ -354,6 +373,7 @@ impl Cache for CacheService {
         let file = tokio::fs::File::create(&tmp_path)
             .await
             .map_err(|e| Status::internal(format!("cannot open temp file: {e}")))?;
+        let mut guard = TmpGuard(Some(tmp_path.clone()));
 
         let written = match stream_into(&mut stream, file).await {
             Ok(written) => written,
@@ -374,6 +394,7 @@ impl Cache for CacheService {
             return Err(Status::internal(format!("rename failed: {e}")));
         }
 
+        guard.disarm();
         self.db.record(claimed, written).await;
         self.db.evict(self.blobs.clone(), self.max_bytes).await;
 
