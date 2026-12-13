@@ -1,6 +1,6 @@
 # cache-tool
 
-A language-agnostic distributed build cache in Rust: hash the inputs (BLAKE3), skip the build on a hit, restore the outputs. Local cache plus a remote gRPC cache server, with LRU eviction, API-key auth and TLS. Status: v0.1 is feature-complete (V0.1–V0.9) and publish-ready. Nothing has been pushed or published.
+A language-agnostic distributed build cache in Rust: hash the inputs (BLAKE3), skip the build on a hit, restore the outputs. Local cache plus a remote gRPC cache server, with LRU eviction, API-key auth and TLS. Status: v0.1 is feature-complete (V0.1–V0.9) and publish-ready. The GitHub repo is public; the crate has not been published to crates.io.
 
 ## Layout
 
@@ -24,6 +24,8 @@ monitoring/               Prometheus config, Grafana dashboard, compose file
 deploy/                   VM setup script, systemd unit, EC2 guide
 .github/workflows/ci.yml  test matrix, e2e, quick bench, fmt/clippy gates
 ```
+
+`CLAUDE.md` and `.claude/` are excluded from the crate package.
 
 `README.md` is the user-facing doc and the authority on flags and behaviour. Where docs and code disagree, the code wins.
 
@@ -50,10 +52,6 @@ If a test or check count changes, update the numbers here and in `README.md`.
 - Tone in docs: plain, precise, honest about limitations.
 - Do not add co-author trailers to commits.
 
-## Agents
-
-`.claude/agents/phase0-worker.md` (local, not committed) defines the roadmap worker: Sonnet, one worktree and branch per agent, commits only after the checks pass. Launch few agents, each with a group of related items, so merges stay small. `CLAUDE.md`, `.claude/` and local planning notes are excluded from the crate package.
-
 ## TLS fixture
 
 `tests/data/tls/server.pem` and `server.key` must stay `CA:FALSE` with `serverAuth`. `tests/data/tls/README.md` has the exact `openssl` command to regenerate them. The cert expires on 2036-09-13.
@@ -61,7 +59,7 @@ If a test or check count changes, update the numbers here and in `README.md`.
 ## Needs the owner (do not do without being asked)
 
 - `cargo publish` (needs `cargo login` with a crates.io token)
-- `git push`, tags, releases, PRs, making the repo public
+- `git push`, tags, releases, PRs
 - Rewriting history, or running `cache-server` on a non-loopback address
 - Deploying to a cloud VM, measuring from another network, taking the Grafana screenshot
 
@@ -70,7 +68,7 @@ If a test or check count changes, update the numbers here and in `README.md`.
 Authorized work. It overrides "no new features" above; every other constraint still applies. Numbers in docs must be measured, never guessed.
 
 - [x] **Unit and property tests.** `cargo test` for unit tests and `proptest` for properties (for example, store then retrieve returns identical bytes; tar+zstd round trips for arbitrary inputs).
-- [ ] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README. Written; not yet run on GitHub.
+- [ ] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README. Written; the current workflow has not yet run on GitHub.
 - [ ] **Docker.** The server in a Docker image with a small base image and a documented run command. Written; image not yet built or smoke-tested, size unmeasured.
 - [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. `deploy/` is ready; `setup.sh` passes `bash -n`, not yet shellchecked.
 - [ ] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Harness and loopback numbers done; remote column unmeasured.
@@ -78,3 +76,9 @@ Authorized work. It overrides "no new features" above; every other constraint st
 - [x] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
 
 Done means: CI is green, the server runs somewhere public, the README has a benchmark table (local and remote), and the crash test passes.
+
+README extras (also authorized):
+
+- [ ] **Architecture diagram** in the README.
+- [ ] **Demo GIF**, 60 to 90 seconds. Recorded by the owner.
+- [ ] **AI coding tools disclosure.** Say in the README that Claude Code was used, and how its output is checked (every change is gated by the checks above).
