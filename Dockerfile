@@ -6,6 +6,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY proto ./proto
 COPY src ./src
+# Cargo.toml declares a [[bench]] target, and cargo refuses the manifest if its
+# file is missing, so it is copied even though it is not built.
+COPY benches ./benches
 # Tests and fixtures are not needed to build the binary.
 RUN cargo build --release --locked --bin cache-server
 

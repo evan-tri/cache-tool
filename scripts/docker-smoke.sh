@@ -62,7 +62,11 @@ metric() {
 echo "docker smoke test"
 echo
 
-docker build -q -t "$IMAGE" "$ROOT" >/dev/null || { echo "docker build failed"; exit 1; }
+if ! docker build -t "$IMAGE" "$ROOT" >"$WORK/build.log" 2>&1; then
+  echo "docker build failed:"
+  tail -40 "$WORK/build.log"
+  exit 1
+fi
 size=$(docker image inspect -f '{{.Size}}' "$IMAGE")
 echo "  image size: $((size / 1000000)) MB ($size bytes)"
 
