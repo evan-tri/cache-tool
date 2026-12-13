@@ -19,5 +19,16 @@ not include network time beyond transport backpressure.
 
 ## Screenshot
 
-TODO (owner): a Grafana screenshot taken while real traffic is flowing goes
-here as `monitoring/dashboard.png`. It has not been taken yet.
+![Grafana dashboard for cache-server](dashboard.png)
+
+The dashboard against the Google Compute Engine server described under
+"Fetch timing" in the main README, during a short synthetic run: 15 rounds of
+one miss (build and upload) and one remote hit, then 1 MiB and 10 MiB timing
+fetches. The 50% hit rate is that mix, not a real workload.
+
+On that VM the stack ran with Docker on the VM itself and was viewed through
+an SSH tunnel (`ssh -N -L 3000:127.0.0.1:3000`). Prometheus reaches the
+server through `host.docker.internal`, which on Linux is the Docker bridge
+address, so for the session the server's `--metrics-addr` was set to that
+address (`172.17.0.1:9100`) instead of loopback. It is not reachable from
+outside the VM.

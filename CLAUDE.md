@@ -77,7 +77,7 @@ Authorized work. It overrides "no new features" above; every other constraint st
 - [x] **Docker.** The server in a Docker image with a small base image and a documented run command. CI job `docker` builds and smoke-tests the image (`scripts/docker-smoke.sh`, 20 checks); 31.7 MB uncompressed, in the README.
 - [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. `deploy/` is ready; `setup.sh` is shellcheck-clean (0.11.0), gated in CI.
 - [x] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Measured once from a home Wi-Fi client to a GCE `e2-small` in `us-central1-f`; both columns are in the README.
-- [ ] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README. `--metrics-addr` and dashboard JSON done; the `docker` CI job checks the dashboard provisions and its queries parse (passing on GitHub); screenshot pending.
+- [x] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README. Hit rate is computed from `check` requests (the client only sends `get` after a `check` hit). Screenshot `monitoring/dashboard.png` taken against the GCE server on 2026-12-13 with synthetic traffic.
 - [x] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
 
 Done means: CI is green, the server runs somewhere public, the README has a benchmark table (local and remote), and the crash test passes.

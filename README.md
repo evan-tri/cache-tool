@@ -125,8 +125,14 @@ rare and the `get` counters say little about hit rate. p99 fetch time is
 Fetch duration is measured on the server and is not the latency a client sees.
 A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
 CI starts that stack and checks that Grafana provisions the dashboard and that
-Prometheus accepts every panel query. That proves the dashboard loads, not that
-it looks right with real traffic: no screenshot yet.
+Prometheus accepts every panel query.
+
+![Grafana dashboard for cache-server](monitoring/dashboard.png)
+
+The dashboard against the Google Compute Engine server described under
+[Fetch timing](#fetch-timing), during a short synthetic run: 15 rounds of one
+miss (build and upload) and one remote hit, then 1 MiB and 10 MiB timing
+fetches. The 50% hit rate is that mix, not a real workload.
 
 ### Docker
 
