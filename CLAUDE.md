@@ -10,12 +10,19 @@ proto/cache.proto         Check / Get / Put service definition
 src/lib.rs                generated gRPC types, shared by both binaries
 src/main.rs               cache-tool client
 src/bin/cache-server.rs   cache-server
-tests/server.rs           gRPC integration tests
+tests/server.rs           gRPC integration tests (incl. metrics)
+tests/properties.rs       proptest: blobs round-trip through a real server
+tests/crash.rs            interrupted uploads are never visible to readers
 tests/common/mod.rs       test harness (spawns a real server)
 tests/data/tls/           self-signed fixture cert/key for TLS tests (see its README)
 scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness (loopback only)
-.github/workflows/ci.yml  test matrix + fmt/clippy gates
+scripts/remote-timing.sh  p50/p99 fetch timing (runs examples/remote_timing.rs)
+benches/hot_paths.rs      criterion micro-benchmarks
+Dockerfile                multi-stage cache-server image
+monitoring/               Prometheus config, Grafana dashboard, compose file
+deploy/                   VM setup script, systemd unit, EC2 guide
+.github/workflows/ci.yml  test matrix, e2e, quick bench, fmt/clippy gates
 ```
 
 `README.md` is the user-facing doc and the authority on flags and behaviour. Where docs and code disagree, the code wins.
@@ -25,10 +32,12 @@ scripts/bench.sh          benchmark harness (loopback only)
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                                  # 34 tests (14 unit + 20 integration)
+cargo test                                  # 42 tests (18 unit + 24 integration)
 cargo build --release && scripts/e2e.sh     # 26 checks
-cargo publish --dry-run                     # packages 21 files, no --allow-dirty
+cargo publish --dry-run                     # packages 23 files, no --allow-dirty
 ```
+
+Benchmarks: `cargo bench --bench hot_paths` (a bare `cargo bench -- --quick` fails: the lib and bin test harnesses reject the flag).
 
 If a test or check count changes, update the numbers here and in `README.md`.
 
@@ -60,12 +69,12 @@ If a test or check count changes, update the numbers here and in `README.md`.
 
 Authorized work. It overrides "no new features" above; every other constraint still applies. Numbers in docs must be measured, never guessed.
 
-- [ ] **Unit and property tests.** `cargo test` for unit tests and `proptest` for properties (for example, store then retrieve returns identical bytes; tar+zstd round trips for arbitrary inputs).
-- [ ] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README.
-- [ ] **Docker.** The server in a Docker image with a small base image and a documented run command.
-- [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner.
-- [ ] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server.
-- [ ] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README.
-- [ ] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
+- [x] **Unit and property tests.** `cargo test` for unit tests and `proptest` for properties (for example, store then retrieve returns identical bytes; tar+zstd round trips for arbitrary inputs).
+- [ ] **CI.** The GitHub Actions workflow runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `criterion` benchmarks. Status badge in the README. Written; not yet run on GitHub.
+- [ ] **Docker.** The server in a Docker image with a small base image and a documented run command. Written; image not yet built or smoke-tested, size unmeasured.
+- [ ] **Cloud deploy.** One instance on a small VM (AWS free tier or Fly.io), TLS if possible, a documented setup script. The deploy itself is done by the owner. `deploy/` is ready; `setup.sh` passes `bash -n`, not yet shellchecked.
+- [ ] **Remote-hit timing.** p50 and p99 fetch time for 1 MB, 10 MB and 100 MB artifacts, from a client on a different network than the server. Harness and loopback numbers done; remote column unmeasured.
+- [ ] **Metrics.** Prometheus metrics: hit rate, bytes served, p50/p99 fetch time. A Grafana dashboard, with a screenshot in the README. `--metrics-addr` and dashboard JSON done; dashboard never loaded, screenshot pending.
+- [x] **Crash test.** Kill an upload midway and prove no reader ever sees a partial file (exercises the atomic-write design). Kept as an automated test.
 
 Done means: CI is green, the server runs somewhere public, the README has a benchmark table (local and remote), and the crash test passes.
