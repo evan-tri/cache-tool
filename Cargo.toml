@@ -24,6 +24,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 tokio-stream = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
+
 [build-dependencies]
 tonic-build = "0.12"
 protox = "0.7"
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
