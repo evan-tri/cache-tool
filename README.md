@@ -64,7 +64,8 @@ cache-server [--addr 127.0.0.1:50051] \
              [--storage ./cache-storage] \
              [--max-size-gb 10] \
              [--api-key <key>] \
-             [--tls-cert <path> --tls-key <path>]
+             [--tls-cert <path> --tls-key <path>] \
+             [--metrics-addr 127.0.0.1:9100]
 ```
 
 Without `--api-key` there is no authentication. That's fine on `127.0.0.1` and
@@ -75,6 +76,68 @@ Without `--tls-cert` and `--tls-key` the server speaks plain gRPC. Same story:
 fine on localhost, and anywhere else your API key would go over the network in
 the clear. The two flags have to be given together. A self-signed certificate
 works (point clients at it with `--ca-cert`).
+
+#### Metrics
+
+`--metrics-addr` starts a separate HTTP listener serving Prometheus metrics at
+`/metrics`. It is off by default. The endpoint has no authentication and no
+TLS, so keep it on loopback or a private network and never open its port to the
+internet. Metrics:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `cache_requests_total{method,result}` | counter | `method` is `check`, `get` or `put`. `result` is `hit`/`miss` for check and get, `ok` for put, `error` for rejected or failed requests. Requests refused by API-key auth are not counted. |
+| `cache_bytes_served_total` | counter | Blob bytes streamed out by Get |
+| `cache_bytes_received_total` | counter | Blob bytes stored by Put |
+| `cache_fetch_duration_seconds` | histogram | Server-side time to stream a whole blob, 1 ms to 65 s in doubling buckets |
+| `cache_evictions_total` | counter | Blobs evicted by the size cap |
+| `cache_stored_bytes`, `cache_stored_blobs` | gauge | Cache size and entry count, refreshed after each upload |
+
+Hit rate is `rate(cache_requests_total{method="get",result="hit"}[5m])` over
+hits plus misses. p99 fetch time is
+`histogram_quantile(0.99, sum by (le) (rate(cache_fetch_duration_seconds_bucket[5m])))`.
+Fetch duration is measured on the server and is not the latency a client sees.
+A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
+The dashboard JSON has not yet been loaded into a running Grafana.
+
+### Docker
+
+The server can run in a container. The image is built from the repository
+root and runs as a non-root user (uid 10001), storing data in the `/data`
+volume. No API key is baked in; pass it at run time.
+
+```bash
+docker build -t cache-server .
+
+docker run -d --name cache-server \
+  -p 127.0.0.1:50051:50051 \
+  -v cache-data:/data \
+  -e CACHE_SERVER_API_KEY=change-me \
+  cache-server
+```
+
+The container listens on `0.0.0.0:50051` inside, so `-p` decides who can reach
+it. The example publishes to loopback only; use a wider `-p` only together with
+TLS and an API key. Extra flags go after the image name and replace the default
+`--addr`, so repeat it:
+
+```bash
+# TLS from a mounted cert/key, metrics on a second port (loopback on the host)
+docker run -d --name cache-server \
+  -p 127.0.0.1:50051:50051 -p 127.0.0.1:9100:9100 \
+  -v cache-data:/data \
+  -v "$PWD/certs:/certs:ro" \
+  -e CACHE_SERVER_API_KEY=change-me \
+  cache-server --addr 0.0.0.0:50051 \
+    --tls-cert /certs/server.pem --tls-key /certs/server.key \
+    --metrics-addr 0.0.0.0:9100
+```
+
+The key file must be readable by uid 10001. Metrics are unauthenticated, so
+never publish that port beyond loopback or a private network.
+
+The Dockerfile has not been built or run yet (no Docker on the machine where it
+was written), so treat it as untested and no image size is claimed.
 
 ## How it works
 
@@ -106,7 +169,7 @@ key is wrong, or a transfer dies halfway, you get a warning and a normal build.
 ## Tests
 
 ```bash
-cargo test                                    # 41 tests
+cargo test                                    # 42 tests
 cargo build --release && scripts/e2e.sh       # 26 end-to-end checks
 ```
 
@@ -117,12 +180,12 @@ cargo build --release && scripts/e2e.sh       # 26 end-to-end checks
   reproduces every file and empty directory, the local store step keeps the
   archive byte for byte, the key is the same wherever the tree lives and in
   whatever order it was written, and changing any one file changes the key.
-- **Integration tests** (`tests/server.rs`, 20) start a real `cache-server` and
+- **Integration tests** (`tests/server.rs`, 21) start a real `cache-server` and
   talk to it over gRPC. They cover uploads bigger than one frame, malformed
   streams, path traversal attempts, LRU eviction order, rebuilding the index
   after `metadata.db` is deleted, auth on every call, and TLS (trusted cert
   works, untrusted self-signed cert is rejected, plaintext is rejected by a
-  TLS-only server).
+  TLS-only server), and that the metrics counters move with traffic.
 - **Property test** (`tests/properties.rs`, 1) stores generated blobs (empty,
   small, and straddling the 64 KiB chunk size, uploaded in several chunk sizes)
   on a real server and checks each comes back identical (16 cases).
@@ -276,12 +339,17 @@ src/lib.rs                generated gRPC types, shared by both binaries
 src/main.rs               cache-tool client
 src/bin/cache-server.rs   cache-server
 tests/server.rs           gRPC integration tests
+tests/properties.rs       property test: blobs round-trip through a real server
+tests/crash.rs            crash tests: interrupted uploads are never visible
 tests/common/mod.rs       test harness (spawns a real server)
 tests/data/tls/           self-signed fixture cert/key for TLS tests
 scripts/e2e.sh            CLI end-to-end checks
 scripts/bench.sh          benchmark harness
 scripts/remote-timing.sh  remote fetch p50/p99 harness (examples/remote_timing.rs)
 benches/hot_paths.rs      criterion micro-benchmarks
+Dockerfile                multi-stage image for cache-server
+monitoring/               Prometheus config, Grafana dashboard, compose file
+deploy/                   VM setup script, systemd unit, EC2 guide
 .github/workflows/ci.yml  test matrix, e2e, quick bench, fmt/clippy gates
 ```
 

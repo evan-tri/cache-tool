@@ -52,6 +52,7 @@ pub struct TestServer {
     api_key: Option<String>,
     max_size_gb: Option<f64>,
     tls: bool,
+    metrics_port: Option<u16>,
     pub port: u16,
     pub storage: PathBuf,
 }
@@ -69,21 +70,49 @@ impl TestServer {
         Self::start_full(None, None, true)
     }
 
+    pub fn start_with_metrics() -> Self {
+        let mut server = Self::build(None, None, false);
+        server.metrics_port = Some(free_port());
+        server.start_again();
+        server
+    }
+
     fn start_full(api_key: Option<&str>, max_size_gb: Option<f64>, tls: bool) -> Self {
+        let mut server = Self::build(api_key, max_size_gb, tls);
+        server.start_again();
+        server
+    }
+
+    fn build(api_key: Option<&str>, max_size_gb: Option<f64>, tls: bool) -> Self {
         let port = free_port();
         let storage = std::env::temp_dir().join(format!("cache-tool-test-{port}-{}", now_nanos()));
         std::fs::create_dir_all(&storage).expect("create storage dir");
 
-        let mut server = TestServer {
+        TestServer {
             child: None,
             api_key: api_key.map(str::to_owned),
             max_size_gb,
             tls,
+            metrics_port: None,
             port,
             storage,
-        };
-        server.start_again();
-        server
+        }
+    }
+
+    /// Fetches /metrics over plain HTTP and returns the body.
+    pub fn scrape_metrics(&self) -> String {
+        use std::io::{Read, Write};
+        let port = self.metrics_port.expect("server started without metrics");
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("connect to metrics");
+        sock.write_all(b"GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("send request");
+        let mut out = String::new();
+        sock.read_to_string(&mut out).expect("read response");
+        assert!(
+            out.starts_with("HTTP/1.1 200"),
+            "unexpected response: {out}"
+        );
+        out
     }
 
     pub fn stop(&mut self) {
@@ -118,10 +147,19 @@ impl TestServer {
                 .arg(fixtures.join("server.key"));
         }
 
+        if let Some(port) = self.metrics_port {
+            command
+                .arg("--metrics-addr")
+                .arg(format!("127.0.0.1:{port}"));
+        }
+
         command.env_remove("CACHE_SERVER_API_KEY");
 
         self.child = Some(command.spawn().expect("spawn cache-server"));
         self.wait_until_listening();
+        if let Some(port) = self.metrics_port {
+            wait_for_port(port);
+        }
     }
 
     pub fn url(&self) -> String {
@@ -208,14 +246,7 @@ impl TestServer {
     }
 
     fn wait_until_listening(&self) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < deadline {
-            if TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("cache-server did not start listening on port {}", self.port);
+        wait_for_port(self.port);
     }
 }
 
@@ -233,6 +264,17 @@ pub fn test_hash(label: &str) -> String {
 /// Converts a byte budget into the --max-size-gb value the server expects.
 pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+}
+
+fn wait_for_port(port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("cache-server did not start listening on port {port}");
 }
 
 fn count_entries(dir: &PathBuf) -> usize {

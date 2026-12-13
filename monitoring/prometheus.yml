@@ -1,0 +1,12 @@
+# Scrape config for cache-server's /metrics endpoint.
+# Start the server with --metrics-addr, then point `targets` at it.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: cache-server
+    metrics_path: /metrics
+    static_configs:
+      # host.docker.internal reaches a server running on the Docker host.
+      # Replace with the server's private address if it runs elsewhere.
+      - targets: ["host.docker.internal:9100"]
