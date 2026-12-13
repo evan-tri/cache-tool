@@ -355,22 +355,6 @@ that's probably what most small deployments of `cache-server` look like.
 - Eviction runs after every upload. That's fine for personal use, but a busy
   shared server would want it debounced.
 
-## Use of AI tools
-
-Claude Code (Anthropic's coding assistant) was used throughout development to
-write code, tests, scripts and docs. Its output is held to the same gates as any
-other change, and nothing is committed unless all of them pass:
-
-- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
-- `cargo test`: 42 unit, integration, property and crash tests, on Linux,
-  macOS and Windows in CI
-- `scripts/e2e.sh`: 26 checks that drive the real binaries
-- `scripts/docker-smoke.sh`: the Docker image and monitoring stack, in CI
-- `shellcheck` on every script
-
-Performance numbers in this README come from running the benchmark scripts.
-None are estimated.
-
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
