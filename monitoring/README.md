@@ -9,7 +9,7 @@ Prometheus scrape config and a Grafana dashboard for `cache-server`.
    (edit the target in `prometheus.yml` if the server is not on the Docker host).
 3. Open http://127.0.0.1:3000 and the "cache-server" dashboard.
 
-The dashboard shows get hit rate, requests by method and result, bytes served
+The dashboard shows hit rate (from `Check` requests), requests by method and result, bytes served
 and received, fetch time p50/p99 (`histogram_quantile` over
 `cache_fetch_duration_seconds`), stored size and blob count, and evictions.
 

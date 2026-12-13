@@ -15,7 +15,8 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "Get hit rate (5m)",
+      "title": "Hit rate (5m)",
+      "description": "Share of Check requests that found the blob. The client sends Check before every Get and only calls Get on a hit, so Check is where hits and misses show up.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -35,7 +36,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(cache_requests_total{method=\"get\",result=\"hit\"}[5m])) / (sum(rate(cache_requests_total{method=\"get\",result=\"hit\"}[5m])) + sum(rate(cache_requests_total{method=\"get\",result=\"miss\"}[5m])))",
+          "expr": "(sum(rate(cache_requests_total{method=\"check\",result=\"hit\"}[5m])) or vector(0)) / sum(rate(cache_requests_total{method=\"check\",result=~\"hit|miss\"}[5m]))",
           "legendFormat": "hit rate",
           "datasource": {
             "type": "prometheus",

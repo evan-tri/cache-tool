@@ -118,8 +118,9 @@ internet. Metrics:
 | `cache_evictions_total` | counter | Blobs evicted by the size cap |
 | `cache_stored_bytes`, `cache_stored_blobs` | gauge | Cache size and entry count, refreshed after each upload |
 
-Hit rate is `rate(cache_requests_total{method="get",result="hit"}[5m])` over
-hits plus misses. p99 fetch time is
+Hit rate is `check` hits over `check` hits plus misses. The client sends
+`Check` before every `Get` and only calls `Get` on a hit, so `get` misses are
+rare and the `get` counters say little about hit rate. p99 fetch time is
 `histogram_quantile(0.99, sum by (le) (rate(cache_fetch_duration_seconds_bucket[5m])))`.
 Fetch duration is measured on the server and is not the latency a client sees.
 A Prometheus config and Grafana dashboard are in [`monitoring/`](monitoring/).
