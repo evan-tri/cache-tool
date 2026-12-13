@@ -1,0 +1,25 @@
+[Unit]
+Description=cache-tool remote cache server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cache
+Group=cache
+# CACHE_SERVER_API_KEY and any extra flags (CACHE_SERVER_ARGS) live in a
+# root-only file so the key never appears on the command line.
+EnvironmentFile=/etc/cache-server/env
+ExecStart=/usr/local/bin/cache-server --storage /var/lib/cache-server $CACHE_SERVER_ARGS
+Restart=on-failure
+RestartSec=3
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/cache-server
+# Group that can read the TLS key under /etc/cache-server/tls.
+SupplementaryGroups=ssl-cert
+
+[Install]
+WantedBy=multi-user.target
