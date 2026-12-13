@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["build", "cache", "blake3", "grpc"]
 categories = ["development-tools::build-utils", "caching"]
-exclude = ["monitoring/", "deploy/", "Dockerfile", ".dockerignore"]
+exclude = [".gitattributes", "monitoring/", "deploy/", "Dockerfile", ".dockerignore"]
 
 [dependencies]
 blake3 = "1"
